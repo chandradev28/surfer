@@ -14,6 +14,8 @@ JNIEXPORT jstring JNICALL Java_org_surfer_island_Speech_begin(JNIEnv *e,jclass c
  }
  if(s)tinyasr_session_free(s);
  s=tinyasr_session_new(m,"en",NULL,2,0,err,sizeof(err));
+ if(s)tinyasr_session_set_context(s,"Notes Settings WhatsApp",
+   "Open Notes Tap New Note Swipe Scroll Down Type Click Search",NULL,1.5f);
  return s?NULL:(*e)->NewStringUTF(e,err);
 }
 JNIEXPORT jstring JNICALL Java_org_surfer_island_Speech_feed(JNIEnv *e,jclass c,jshortArray data,jint n){

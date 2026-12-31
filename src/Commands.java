@@ -51,7 +51,9 @@ final class Commands {
             body = true;
           } else if (prev.op.equals("new")) body = true;
         }
-        out.add(new Commands(body ? "body" : "draft", say.group(2)));
+        out.add(
+            new Commands(
+                body ? "body" : "draft", say.group(2).replaceFirst("^[«“](.*)[»”]$", "$1")));
         return out;
       }
       String[] split =

@@ -87,6 +87,8 @@ public class ControlTest extends Instrumentation {
       check(
           "listening",
           () -> Session.active != null && Session.active.lastStatus.contains("Open Notes"));
+      say(decoded.get("settings"));
+      check("spoken settings", () -> Control.current.foreground().equals("com.android.settings"));
       say(decoded.get("open"));
       check(
           "launch by alias",
@@ -103,10 +105,10 @@ public class ControlTest extends Instrumentation {
       say(decoded.get("click"));
       check("click content description", () -> view().contains("Title"));
       say("Tap Note and then " + decoded.get("type"));
-      check("enter text", () -> hasText("buy milk"));
+      check("enter text", () -> hasText("my shopping list"));
       Thread.sleep(700);
       say("Type tomorrow");
-      check("append", () -> hasText("buy milk tomorrow"));
+      check("append", () -> hasText("my shopping list tomorrow"));
       Thread.sleep(700);
       say("Stop");
       check("stop session", () -> Session.active == null);
