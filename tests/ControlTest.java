@@ -36,10 +36,43 @@ public class ControlTest extends Instrumentation {
     return Control.current.inspect();
   }
 
+  java.util.Map<String, String> decoded = new java.util.HashMap<>();
+
+  void recognize(Context c) throws Exception {
+    System.loadLibrary("surfer");
+    String model = Speech.unpack(c, "en-ru-uk.tzf"), vad = Speech.unpack(c, "silero_vad.onnx");
+    try {
+      for (String name : new String[] {"open", "scroll", "click", "type", "settings"}) {
+        if (Speech.begin(model, vad) != null) throw new IOException("Speech unavailable");
+        Speech.Decoder decoder = new Speech.Decoder(model, vad);
+        try (InputStream in = getContext().getAssets().open(name + ".pcm")) {
+          byte[] bytes = new byte[2560];
+          String heard = "";
+          for (int i = 0; i < 65; i++) {
+            int n = in.read(bytes);
+            short[] samples = new short[n > 0 ? n / 2 : 1280];
+            if (n > 0)
+              java.nio.ByteBuffer.wrap(bytes)
+                  .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                  .asShortBuffer()
+                  .get(samples);
+            String text = decoder.accept(samples, samples.length);
+            if (text != null && !text.isEmpty()) heard += text;
+          }
+          android.util.Log.i("SurferTest", name + " heard " + heard);
+          decoded.put(name, heard);
+        }
+      }
+    } finally {
+      Speech.release();
+    }
+  }
+
   public void onStart() {
     Bundle results = new Bundle();
     try {
       Context c = getTargetContext();
+      recognize(c);
       UiAutomation ui = getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
       try (InputStream in =
           new ParcelFileDescriptor.AutoCloseInputStream(
@@ -54,12 +87,12 @@ public class ControlTest extends Instrumentation {
       check(
           "listening",
           () -> Session.active != null && Session.active.lastStatus.contains("Open Notes"));
-      say("Open the note app.");
+      say(decoded.get("open"));
       check(
           "launch by alias",
           () -> view().contains("Create new note") && Session.active.lastStatus.contains("opened"));
       runOnMainSync(() -> Session.active.live = true);
-      say("Scroll down.");
+      say(decoded.get("scroll"));
       check(
           "scroll down in Live mode",
           () -> !view().contains("Create new note") && view().contains("Item "));
@@ -67,9 +100,9 @@ public class ControlTest extends Instrumentation {
       say("Swipe down");
       check("reverse scroll", () -> view().contains("Create new note"));
       Thread.sleep(800);
-      say("Click on the new note button");
+      say(decoded.get("click"));
       check("click content description", () -> view().contains("Title"));
-      say("Tap Note and then type buy milk");
+      say("Tap Note and then " + decoded.get("type"));
       check("enter text", () -> hasText("buy milk"));
       Thread.sleep(700);
       say("Type tomorrow");
@@ -89,7 +122,7 @@ public class ControlTest extends Instrumentation {
         Control.nodes(Control.current.getRootInActiveWindow()))
       if (n.isEditable()
           && "Note".contentEquals(Control.str(n.getHintText()))
-          && value.equals(Control.value(n))) return true;
+          && value.equalsIgnoreCase(Control.value(n))) return true;
     return false;
   }
 }

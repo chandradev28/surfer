@@ -7,7 +7,7 @@ javac -encoding UTF-8 -source 17 -target 17 -cp "$jarfile:build/app.jar:build/de
 jar cf build/probe/tests.jar -C build/probe/classes .
 d8 --min-api 29 --lib "$jarfile" --classpath build/app.jar --output build/probe/dex build/probe/tests.jar
 cp tests/controls.xml build/probe/AndroidManifest.xml
-aapt2 link -o build/probe/tests.apk -I "$jarfile" --manifest build/probe/AndroidManifest.xml
+aapt2 link -o build/probe/tests.apk -I "$jarfile" --manifest build/probe/AndroidManifest.xml -A tests/audio
 jar uf build/probe/tests.apk -C build/probe/dex .
 apksigner sign --ks build/ci.p12 --ks-pass env:SURFER_PASS build/probe/tests.apk
 sudo chmod 666 /dev/kvm

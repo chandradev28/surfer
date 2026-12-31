@@ -44,6 +44,55 @@ class Speech {
     return x.toString();
   }
 
+  static final class Decoder {
+    final String a, b;
+    String finalText = "", draft = "";
+    int silence, count;
+
+    Decoder(String model, String vad) {
+      a = model;
+      b = vad;
+    }
+
+    String accept(short[] buf, int n) throws Exception {
+      double energy = 0;
+      for (int j = 0; j < n; j++) energy += buf[j] * buf[j];
+      float level = (float) Math.sqrt(energy / n);
+
+      silence = level < 260 ? silence + n : 0;
+      count += n;
+      boolean finish =
+          (silence > 12000 && (!draft.isEmpty() || !finalText.isEmpty())) || count > 16000 * 18;
+      for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1 && !finish) break;
+        JSONArray events = new JSONArray(pass == 0 ? feed(buf, n) : feed(null, 0));
+        for (int i = 0; i < events.length(); i++) {
+          JSONObject o = events.getJSONObject(i);
+          switch (o.optString("type")) {
+            case "partial":
+              draft = words(o.optJSONArray("open")) + words(o.optJSONArray("tail"));
+              break;
+            case "commit":
+              finalText += words(o.optJSONArray("words"));
+              draft = "";
+              if (silence > 5500) finish = true;
+              break;
+            case "eou":
+              if (o.optDouble("p") > .5 && silence > 5500) finish = true;
+              break;
+          }
+        }
+      }
+      if (!finish) return null;
+      String command = finalText.trim();
+      finalText = draft = "";
+      silence = count = 0;
+      String failure = begin(a, b);
+      if (failure != null) throw new IOException(failure);
+      return command;
+    }
+  }
+
   static void run(Session s) {
     AudioRecord r = null;
     AcousticEchoCanceler echo = null;
@@ -65,8 +114,7 @@ class Speech {
         if (echo != null) echo.setEnabled(true);
       }
       short[] buf = new short[1280];
-      String finalText = "", draft = "";
-      int silence = 0, count = 0;
+      Decoder decoder = new Decoder(a, b);
       long epoch = s.epoch;
       r.startRecording();
       if (r.getRecordingState() != 3) throw new IOException("Microphone unavailable");
@@ -80,9 +128,9 @@ class Speech {
         }
         if (epoch != s.epoch) {
           epoch = s.epoch;
-          begin(a, b);
-          finalText = draft = "";
-          count = silence = 0;
+          String failure = begin(a, b);
+          if (failure != null) throw new IOException(failure);
+          decoder = new Decoder(a, b);
         }
         int n = r.read(buf, 0, buf.length);
         if (n <= 0) throw new IOException("Microphone interrupted");
@@ -90,48 +138,14 @@ class Speech {
         Cloud cloud = s.cloud;
         if (cloud != null && cloud.speakingUntil > SystemClock.elapsedRealtime())
           java.util.Arrays.fill(buf, (short) 0);
-        double energy = 0;
-        for (int j = 0; j < n; j++) energy += buf[j] * buf[j];
-        float level = (float) Math.sqrt(energy / n);
-
-        silence = level < 260 ? silence + n : 0;
-        count += n;
-        boolean finish =
-            (silence > 12000 && (!draft.isEmpty() || !finalText.isEmpty())) || count > 16000 * 18;
-        for (int pass = 0; pass < 2; pass++) {
-          if (pass == 1 && !finish) break;
-          JSONArray events = new JSONArray(pass == 0 ? feed(buf, n) : feed(null, 0));
-          for (int i = 0; i < events.length(); i++) {
-            JSONObject o = events.getJSONObject(i);
-            switch (o.optString("type")) {
-              case "partial":
-                draft = words(o.optJSONArray("open")) + words(o.optJSONArray("tail"));
-                break;
-              case "commit":
-                finalText += words(o.optJSONArray("words"));
-                draft = "";
-                if (silence > 5500) finish = true;
-                break;
-              case "eou":
-                if (o.optDouble("p") > .5 && silence > 5500) finish = true;
-                break;
-            }
-          }
-          if (events.length() > 0 && pass == 0) {
-            String show = (finalText + draft).trim();
-          }
-        }
-        if (finish) {
-          String command = finalText.trim();
+        String command = decoder.accept(buf, n);
+        if (command != null) {
           long gen = epoch;
           if (!command.isEmpty())
             s.post(
                 () -> {
                   if (s.epoch == gen) s.command(command);
                 });
-          finalText = draft = "";
-          silence = count = 0;
-          begin(a, b);
         }
       }
     } catch (Throwable e) {
