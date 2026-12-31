@@ -24,6 +24,10 @@ public class Notes extends Activity {
           EditText body = new EditText(this);
           body.setHint("Note");
           editor.addView(body);
+          Button reset = new Button(this);
+          reset.setText("Start over");
+          reset.setOnClickListener(x -> setContentView(sc));
+          editor.addView(reset);
           setContentView(editor);
           title.requestFocus();
         });

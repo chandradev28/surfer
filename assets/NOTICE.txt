@@ -1,1 +1,1 @@
-Surfer 0.1. Includes TinyASR and its English language pack (Apache 2.0), Silero VAD (MIT), Square OkHttp and Okio (Apache 2.0), JetBrains Kotlin stdlib (Apache 2.0). BUADive by Ali Sharjeel (MIT) inspired this design. See included licenses.
+Surfer 0.2. Includes TinyASR and its English language pack (Apache 2.0), Silero VAD (MIT), Square OkHttp and Okio (Apache 2.0), JetBrains Kotlin stdlib (Apache 2.0). BUADive by Ali Sharjeel (MIT) inspired this design. See included licenses.

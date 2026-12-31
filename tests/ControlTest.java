@@ -110,6 +110,31 @@ public class ControlTest extends Instrumentation {
       say("Type tomorrow");
       check("append", () -> hasText("my shopping list tomorrow"));
       Thread.sleep(700);
+
+      java.util.concurrent.atomic.AtomicReference<String> reply =
+          new java.util.concurrent.atomic.AtomicReference<>();
+      runOnMainSync(
+          () -> {
+            Session service = Session.active;
+            service.remaining = 3;
+            service.until = SystemClock.elapsedRealtime() + 15000;
+            service.act("draft", "and coffee", reply::set);
+          });
+      check(
+          "tool draft awaits approval",
+          () -> Session.active.pending != null && hasText("my shopping list tomorrow"));
+      say("Confirm");
+      check(
+          "approved tool draft",
+          () ->
+              hasText("my shopping list tomorrow and coffee")
+                  && reply.get() != null
+                  && reply.get().startsWith("OK"));
+      say("Tap Start over");
+      check("return to list", () -> view().contains("Create new note"));
+      say("Open the note app and then type pick up apples.");
+      check("create note sequence in body", () -> hasText("pick up apples"));
+      Thread.sleep(700);
       say("Stop");
       check("stop session", () -> Session.active == null);
       results.putString("controls", "PASS");

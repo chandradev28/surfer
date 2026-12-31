@@ -27,21 +27,23 @@ final class Commands {
     ArrayList<Commands> out = new ArrayList<>();
     String raw = prefix(spoken);
     while (!raw.isEmpty() && out.size() < 8) {
-      Matcher say =
+      Matcher note =
           Pattern.compile(
-                  "(?i)^(type(?: in| out)?|write|dictate|enter(?: text)?|(?:take|make|create|write)"
-                      + " (?:a |a new )?note(?: saying| that says)?)[,: ]+(.+)$")
+                  "(?i)^(?:take|make|create|write) (?:a |a new |new )?note(?: saying| that"
+                      + " says)?[,: ]+(.+)$")
               .matcher(raw);
-      if (raw.matches(
-          "(?i)^(take|make|create|write) (a |a new )?note(?: (?:saying|that says))? .+")) {
+      if (note.matches()) {
         String body =
-            raw.replaceFirst(
-                "(?i)^(take|make|create|write) (a |a new )?note(?: saying| that says)?[,: ]+", "");
-        out.add(new Commands("open", "notes"));
+            note.group(1)
+                .replaceFirst("(?i)^(?:(?:and )?then |and )(?:type|write|enter|dictate)[,: ]+", "");
+        if (out.isEmpty()) out.add(new Commands("open", "notes"));
         out.add(new Commands("new", "new note"));
         out.add(new Commands("body", body));
         return out;
       }
+      Matcher say =
+          Pattern.compile("(?i)^(?:type(?: in| out)?|write|dictate|enter(?: text)?)[,: ]+(.+)$")
+              .matcher(raw);
       if (say.matches() && !raw.matches("(?i)write (?:a )?(?:new )?note")) {
         boolean body = false;
         if (!out.isEmpty()) {
@@ -53,7 +55,7 @@ final class Commands {
         }
         out.add(
             new Commands(
-                body ? "body" : "draft", say.group(2).replaceFirst("^[«“](.*)[»”]$", "$1")));
+                body ? "body" : "draft", say.group(1).replaceFirst("^[«“](.*)[»”]$", "$1")));
         return out;
       }
       String[] split =
