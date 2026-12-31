@@ -1,0 +1,11 @@
+/build/
+/tinyasr/target/
+*.p12
+*.jks
+*.keystore
+*.pw
+*.apk
+*.idsig
+.env*
+local.properties
+.idea/

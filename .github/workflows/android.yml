@@ -1,0 +1,33 @@
+name: Build Surfer APK
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare Android SDK and Rust
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Compile, sign and verify
+        run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Surfer-Android
+          path: |
+            build/Surfer.apk
+            build/SHA256SUMS
+          if-no-files-found: error
