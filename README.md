@@ -1,26 +1,43 @@
-# Surfer 0.1
+# Surfer 0.2
 
-Speak with your phone
+Android voice control for Android 10+ on ARM64 and x86-64. TinyASR handles English speech on the phone. Both modes use the same Android Accessibility controller. Gemini Live adds optional screen reasoning.
 
-## GitHub Actions
+## Install
 
-Open Actions → Build Surfer APK → a successful main run → Artifacts → Surfer-Android. Extract the ZIP and install Surfer.apk. Each CI build uses a fresh disposable signing key. Uninstall an earlier build first if its signature differs. Uninstalling clears local data. Never enter your Gemini key in GitHub. The workflow builds without one.
+Open Actions → Build Surfer APK → a successful main run → Artifacts → Surfer-Android. Extract the ZIP and install Surfer.apk. Each CI build uses a fresh disposable signing key. Uninstall the previous test build first if signatures differ. This deletes local preferences and the saved API key. No key is needed for local commands.
 
-On Linux with the Android SDK, JDK 17, Rust and both Android targets installed, run bash build.sh from a clean checkout. Use build.ps1 on Windows for persistent local signing.
+1. Grant microphone access and notifications. Open **Phone controls** and enable **Surfer controls** in Accessibility. The app can inspect and interact with other apps. Enable this only on a build you trust. Android may restrict sensitive settings for sideloaded apps.
+2. Check **Detected apps** for the launcher names Android exposes in this profile. **Notes app** lets you choose an exact app for “Open Notes”. Finish the notes app’s first-run setup manually.
+3. Start **On device**, wait for Listening in the notification, then speak. Pause between requests. There is no wake word. Other voices can also cause actions. End the session when finished.
+4. Use **Pause** or **End** in the notification. “Cancel” drops upcoming steps. “Stop” ends the session. Resume from the notification. OxygenOS controls which notifications appear as Fluid Cloud cards.
 
-Android 10+ voice island for ARM64 and x86-64. Native Android Java UI, a Rust TinyASR library linked via JNI and a direct Gemini Live WebSocket adapter. No root, sign-in server or built-in API key. This is an independent prototype inspired by BUADive's local command path, interruption handling and checks before dispatch. It does not embed its desktop automation code.
+## Try these commands
 
-## Use
+| Say | Action |
+| --- | --- |
+| Open WhatsApp / Open the Notes app | Find a launcher entry and check the foreground app |
+| Scroll down / Swipe down | Move down the page / move a finger down towards earlier content |
+| Tap Search / Click on New note | Look for a visible label, description, hint or resource name |
+| Tap Note and then type buy milk | Focus a field, enter text and read it back for verification |
+| Type tomorrow | Append to the focused field |
+| Take a note buy milk | Open Notes, look for a create button and enter text in the editor |
+| Go back / Home / Recent apps | Android navigation |
 
-Install Surfer.apk. Open Surfer, grant microphone and display-over-other-apps access. In Phone controls, enable Surfer controls if you want navigation, scrolling or interaction with visible controls. Android may restrict Accessibility for sideloaded apps. Review the source and permissions before enabling it. You can revoke access in system Settings. The service ignores accessibility events and queries visible controls on supported commands.
+Typing uses Android’s editable controls. Some custom editors, games, unlabeled buttons, secure windows and embedded web views expose insufficient information. Verify drafts yourself. Saving depends on the notes app. The controller declines ambiguous matches and filters common sensitive controls. These filters are imperfect. Keep payments, account management and private content outside sessions. A delivered gesture or accepted click does not prove an app completed the task.
 
-Start On device. Tap the island to expand, drag vertically, tap the square to end. Speak English commands individually. Try Open Settings, Open Maps, Go home, Recent apps, Go back, Scroll down, Scroll up, Mute or Stop. Use the displayed launcher name. Stop or Cancel ends the whole session. Unmute by tapping. System permissions, installed apps and device restrictions affect results.
+## Live mode and privacy
 
-For Gemini Live, enter a personal Google AI Studio API key and a BidiGenerateContent Live model ID. The default is gemini-live-1. Key material is encrypted with Android Keystore and stored in private preferences. A personal key on a client can still be extracted on compromised devices. Do not ship shared keys. This client connects to Google directly and does not use a token server.
+Add your Google AI Studio key in the app. The default model is gemini-live-1. Local keystore encryption cannot protect a key on a compromised phone. Never put keys in GitHub. Live usage may cost money.
 
-During an approved Live session Google receives mic audio, screen frames at up to about 1 fps and tool results. Network use, provider data terms, pricing and quota apply. Prefer sharing a single app. Mute stops audio input only. End stops screen capture too. The app does not write recordings or screen frames to disk. Avoid private screens, sensitive messages and credentials. No automatic reconnect. Start a fresh session after disconnect or orientation changes. Android can blank protected windows.
+Android asks what to capture. During Live, Google receives screen frames at up to about one per second. Unmatched requests go as text. Accessibility tool responses can include short visible labels and the foreground package across apps, even when video capture covers only one app. The microphone audio stays local. Pause stops microphone input, screen sharing continues. End stops both. The app does not save recordings or frames.
 
-Gemini can ask for navigation, app launch, scrolling, exact-label taps or short drafts into focused empty fields. Review the target and action before approving. Approval is required for taps and drafts. Reject unexpected actions. This is not a security boundary against all misleading screen content. Multi-step completion relies on visual feedback and can be incorrect. A requested action only means dispatch. No unattended operation. There is no offline visual reasoning or general offline chat.
+For tasks beyond direct commands, Live can request navigation or app launches, inspect the current controls and propose a tap or draft. Review the notification and say “Confirm” or “Cancel” within 15 seconds. Actions expire after one minute or ten calls. Wait until spoken answers finish before giving another command. If Live disconnects, local controls continue. Start another session to reconnect.
+
+## Implementation and tests
+
+Inspired by [BUADive](https://github.com/AliSharjeell/BUADive), Surfer separates local commands from model decisions. Commands.java parses direct requests. Apps.java queries launcher activities. Control.java uses Accessibility actions and gesture fallbacks. Session.java sequences steps and cancels stale work. Cloud.java handles Gemini Live, screen capture, audio output and tools.
+
+On Linux with the SDK, JDK 17, Rust and Android targets installed, run bash build.sh from a clean checkout. CI boots a disposable Android 14 emulator, installs a separate Notes test app and checks visible changes. The PCM files under tests/audio are synthesized English speech for testing only. CI exercises direct routing with the Live flag on. No Google credentials or remote model are involved.
 
 ## Build from source on Windows
 

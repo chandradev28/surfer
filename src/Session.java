@@ -20,7 +20,7 @@ public class Session extends Service {
   int remaining;
   long until;
   Consumer<Boolean> pending;
-  String lastStatus = "";
+  volatile String lastStatus = "";
 
   public IBinder onBind(Intent i) {
     return null;
@@ -110,7 +110,7 @@ public class Session extends Service {
   }
 
   void status(String title, String body) {
-    if (done) return;
+    if (done || pending != null && title.equals("Live")) return;
     lastStatus = body;
     getSystemService(NotificationManager.class)
         .notify(17, notice(title + (live ? " · Sharing" : ""), body));
@@ -146,6 +146,7 @@ public class Session extends Service {
   }
 
   void disarm() {
+    remoteBusy = false;
     remaining = 0;
     until = 0;
     answer(false);
@@ -237,18 +238,31 @@ public class Session extends Service {
       reply.accept(c.inspect());
       return;
     }
+    if (!op.matches("tap|draft|open|up|down|left|right|back|home|recents") || arg.length() > 500) {
+      reply.accept("Unsupported action");
+      return;
+    }
     int id = task;
     String pkg = c.foreground();
+    android.view.accessibility.AccessibilityNodeInfo original = c.getRootInActiveWindow();
+    int window = original == null ? -1 : original.getWindowId();
+
     remoteBusy = true;
     Consumer<String> finish =
         result -> {
-          remoteBusy = false;
-          if (valid(id) && remoteAllowed()) status("Live", result);
+          if (valid(id)) remoteBusy = false;
+          if (valid(id) && remoteAllowed()) status("Live", result.split(" • screen: ", 2)[0]);
           reply.accept(result);
         };
     Consumer<Boolean> perform =
         yes -> {
-          if (!yes || !valid(id) || !remoteAllowed() || !pkg.equals(c.foreground())) {
+          if (!yes
+              || !valid(id)
+              || !remoteAllowed()
+              || !pkg.equals(c.foreground())
+              || original == null
+              || !original.refresh()
+              || window != original.getWindowId()) {
             finish.accept("Declined or screen changed");
             return;
           }

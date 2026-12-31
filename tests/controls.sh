@@ -10,16 +10,20 @@ cp tests/controls.xml build/probe/AndroidManifest.xml
 aapt2 link -o build/probe/tests.apk -I "$jarfile" --manifest build/probe/AndroidManifest.xml -A tests/audio
 jar uf build/probe/tests.apk -C build/probe/dex .
 apksigner sign --ks build/ci.p12 --ks-pass env:SURFER_PASS build/probe/tests.apk
-sudo chmod 666 /dev/kvm
+[[ "${GITHUB_ACTIONS:-}" == true ]] || exit 1
+sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chmod 666 /dev/kvm
 system="system-images;android-34;default;x86_64"
 sdkmanager "$system" emulator >/dev/null
 echo no | avdmanager create avd -n surfer -k "$system" --force
-emulator -avd surfer -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on >build/emu.log 2>&1 &
-trap 'tail -20 build/emu.log; adb emu kill || true' EXIT
+emulator -avd surfer -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -accel on >build/emu.log 2>&1 &
+pid=$!
+trap 'tail -35 build/emu.log; timeout 10 adb emu kill || true' EXIT
+sleep 4
+kill -0 "$pid"
 timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]]; do sleep 2; done'
 adb shell input keyevent 82
 adb install -g build/Surfer.apk
 adb install -g build/probe/tests.apk
-adb shell am instrument -w org.surfer.probe/org.surfer.island.ControlTest | tee build/probe/results.txt
+timeout 100 adb shell am instrument -w org.surfer.probe/org.surfer.island.ControlTest | tee build/probe/results.txt
 adb logcat -d -s SurferTest AndroidRuntime
 grep -q 'controls=PASS' build/probe/results.txt

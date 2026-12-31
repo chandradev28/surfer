@@ -43,7 +43,15 @@ final class Commands {
         return out;
       }
       if (say.matches() && !raw.matches("(?i)write (?:a )?(?:new )?note")) {
-        out.add(new Commands("draft", say.group(2)));
+        boolean body = false;
+        if (!out.isEmpty()) {
+          Commands prev = out.get(out.size() - 1);
+          if (prev.op.equals("open") && Apps.notes(Apps.key(prev.arg))) {
+            out.add(new Commands("new", "new note"));
+            body = true;
+          } else if (prev.op.equals("new")) body = true;
+        }
+        out.add(new Commands(body ? "body" : "draft", say.group(2)));
         return out;
       }
       String[] split =
@@ -54,6 +62,8 @@ final class Commands {
               2);
       String x = clean(split[0]).replaceFirst(" please$", "");
       String op = "", arg = "";
+      if (x.matches("(?:open|launch|start|go to) .+ (?:and|then|to) .+"))
+        return Collections.emptyList();
       if (x.matches("(?:go )?(?:to )?(?:the )?home(?: screen)?")) op = "home";
       else if (x.matches("(?:go |navigate )?back")) op = "back";
       else if (x.matches("(?:open |show )?(?:recent apps|recents|app switcher)")) op = "recents";
@@ -72,8 +82,9 @@ final class Commands {
               };
         op = d;
       } else if (x.matches("(?:(?:add|write|take|make|create|start|open) )?(?:a )?(?:new )?note")
-          && !x.equals("open note")) {
-        if (x.startsWith("take ")) out.add(new Commands("open", "notes"));
+          && !x.equals("open note")
+          && !x.equals("note")) {
+        if (out.isEmpty() && !x.equals("new note")) out.add(new Commands("open", "notes"));
         op = "new";
         arg = "new note";
       } else if (x.matches("(?:open|launch|start|go to) .+")) {

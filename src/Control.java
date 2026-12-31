@@ -67,8 +67,8 @@ public class Control extends AccessibilityService {
             .replaceAll("([a-z])([A-Z])", "$1 $2");
     String desc = str(n.getContentDescription());
     return Arrays.asList(
-        n.isEditable() ? "" : str(n.getText()),
         desc.equals("+") ? "plus" : desc,
+        n.isEditable() ? "" : str(n.getText()),
         str(n.getHintText()),
         id);
   }
@@ -104,7 +104,7 @@ public class Control extends AccessibilityService {
     for (AccessibilityNodeInfo n : nodes(root)) {
       if (risky(n)) continue;
       for (String label : labels(n)) {
-        if (!label.isBlank() && label.length() < 60) {
+        if (!label.trim().isEmpty() && label.length() < 60) {
           b.append(n.isEditable() ? n.isFocused() ? " | focused field " : " | field " : " | ")
               .append(label);
           break;
@@ -153,6 +153,7 @@ public class Control extends AccessibilityService {
         for (String l : labels(n))
           score = Math.max(score, rank(clean(cmd.arg), l, cmd.op.equals("new")));
         if (score == 0) continue;
+        if (risky(n)) continue;
         for (int d = 0; d < 6 && a != null && !a.isClickable() && !a.isEditable(); d++)
           a = a.getParent();
         if (a == null || (!a.isClickable() && !a.isEditable())) {
@@ -266,6 +267,21 @@ public class Control extends AccessibilityService {
       boolean edit = op.matches("draft|body");
       AccessibilityNodeInfo a = target(list, cmd);
       if (a == null) {
+        // Google Keep may open its format chooser before it exposes the note editor.
+        if (op.equals("body")
+            && tries == 3
+            && pkg.equals("com.google.android.keep")
+            && list.stream().noneMatch(AccessibilityNodeInfo::isEditable)) {
+          AccessibilityNodeInfo text = target(list, new Commands("tap", "text"));
+          if (text != null
+              && !risky(text)
+              && labels(text).stream().anyMatch(v -> clean(v).equals("text"))
+              && text.refresh()
+              && text.performAction(ACTION_CLICK)) {
+            main.postDelayed(() -> runAction(cmd, pkg, valid, reply, 2), 500);
+            return;
+          }
+        }
         if (tries > 0) main.postDelayed(() -> runAction(cmd, pkg, valid, reply, tries - 1), 240);
         else reply.accept(edit ? "Tap an editable field first" : "No visible match • " + cmd.arg);
         return;
@@ -332,7 +348,7 @@ public class Control extends AccessibilityService {
       AccessibilityNodeInfo root,
       List<AccessibilityNodeInfo> list,
       Consumer<String> reply) {
-    boolean vertical = direction.matches("up|down");
+
     AccessibilityAction specific =
         switch (direction) {
           case "up" -> AccessibilityAction.ACTION_SCROLL_UP;
@@ -346,7 +362,9 @@ public class Control extends AccessibilityService {
       Rect b = bounds(n);
       long area = (long) b.width() * b.height();
       if (n.getActionList().contains(specific)) area *= 3;
-      else if (!n.isScrollable()) continue;
+      else if (!n.isScrollable()
+          || direction.matches("left|right")
+              && !str(n.getClassName()).matches(".*(Horizontal|Pager).*")) continue;
       if (area > max) {
         best = n;
         max = area;
