@@ -1,15 +1,10 @@
 package org.surfer.island;
 
-import static android.accessibilityservice.AccessibilityService.*;
-
 import android.app.*;
 import android.content.*;
-import android.content.pm.*;
 import android.media.projection.*;
-import android.net.*;
 import android.os.*;
-import android.view.*;
-import android.view.accessibility.*;
+import android.widget.Toast;
 import java.util.*;
 import java.util.function.*;
 
@@ -18,15 +13,47 @@ public class Session extends Service {
   volatile boolean done, muted;
   volatile long epoch;
   boolean live;
-  Island island;
   volatile Cloud cloud;
   Handler handler = new Handler(Looper.getMainLooper());
+  int task;
+  boolean remoteBusy;
+  int remaining;
+  long until;
   Consumer<Boolean> pending;
-  long reset;
-  boolean error;
+  String lastStatus = "";
 
   public IBinder onBind(Intent i) {
     return null;
+  }
+
+  PendingIntent button(String action, int id) {
+    return PendingIntent.getService(
+        this, id, new Intent(this, Session.class).setAction(action), PendingIntent.FLAG_IMMUTABLE);
+  }
+
+  Notification notice(String title, String detail) {
+    Notification.Builder b =
+        new Notification.Builder(this, "control")
+            .setSmallIcon(getResources().getIdentifier("wave", "drawable", getPackageName()))
+            .setColor(0xff008979)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setContentTitle("Surfer · " + title)
+            .setContentText(detail)
+            .setStyle(new Notification.BigTextStyle().bigText(detail))
+            .setVisibility(Notification.VISIBILITY_SECRET)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, 0, new Intent(this, Main.class), PendingIntent.FLAG_IMMUTABLE))
+            .setOngoing(true)
+            .addAction(
+                new Notification.Action.Builder(
+                        null, muted ? "Resume" : "Pause", button("pause", 1))
+                    .build())
+            .addAction(new Notification.Action.Builder(null, "End", button("end", 2)).build());
+    if (Build.VERSION.SDK_INT >= 31)
+      b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+    return b.build();
   }
 
   public int onStartCommand(Intent i, int flags, int id) {
@@ -34,43 +61,36 @@ public class Session extends Service {
       end();
       return START_NOT_STICKY;
     }
+    if ("pause".equals(i.getAction())) {
+      if (active == this) toggle();
+      else end();
+      return START_NOT_STICKY;
+    }
     if (active != null) return START_NOT_STICKY;
-    Intent share = i.getParcelableExtra("share");
-    live = share != null;
+    Intent data = i.getParcelableExtra("share");
+    live = data != null;
     active = this;
     try {
-      NotificationManager m = getSystemService(NotificationManager.class);
-      m.createNotificationChannel(new NotificationChannel("session", "Voice session", 2));
-      PendingIntent end =
-          PendingIntent.getService(
-              this,
-              0,
-              new Intent(this, Session.class).setAction("end"),
-              PendingIntent.FLAG_IMMUTABLE);
-      Notification n =
-          new Notification.Builder(this, "session")
-              .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-              .setContentTitle("Surfer • " + (live ? "Sharing screen and voice" : "Local commands"))
-              .setContentText("Tap to end session")
-              .setContentIntent(end)
-              .addAction(new Notification.Action.Builder(null, "End", end).build())
-              .setOngoing(true)
-              .build();
-      startForeground(17, n, 128 | (live ? 32 : 0));
-      island = new Island(this);
-      island.show("Starting", "Loading TinyASR…");
-      island.expand(true);
+      getSystemService(NotificationManager.class)
+          .createNotificationChannel(new NotificationChannel("control", "Voice control", 2));
+      startForeground(17, notice("Starting", "Preparing voice control"), 128 | (live ? 32 : 0));
+      if (Control.current == null) {
+        fail("Connect Surfer controls in Accessibility first");
+        return START_NOT_STICKY;
+      }
       if (live) {
-        MediaProjection mp =
-            getSystemService(MediaProjectionManager.class).getMediaProjection(-1, share);
-        cloud = new Cloud(this, mp);
-        cloud.connect();
+        try {
+          MediaProjection mp =
+              getSystemService(MediaProjectionManager.class).getMediaProjection(-1, data);
+          cloud = new Cloud(this, mp);
+          cloud.connect();
+        } catch (Exception e) {
+          offline("Screen sharing unavailable");
+        }
       }
       Speech.worker.execute(() -> Speech.run(this));
     } catch (Throwable e) {
-      android.widget.Toast.makeText(this, "Start failed • " + e.getClass().getSimpleName(), 1)
-          .show();
-      end();
+      fail("Could not start • " + e.getClass().getSimpleName());
     }
     return START_NOT_STICKY;
   }
@@ -83,227 +103,199 @@ public class Session extends Service {
   }
 
   void ready() {
-    if (!error) {
-      island.show(
-          live ? (cloud.ready ? "Live" : "Connecting") : "Listening",
-          live ? "Gemini Live • Say “Stop” to end" : "Try “Open Settings” or “Go home”");
-      long r = reset;
-      handler.postDelayed(
-          () -> {
-            if (!done && reset == r && pending == null && !error) island.expand(false);
-          },
-          3400);
-    }
+    if (!muted)
+      status(
+          "Listening",
+          live ? "Direct commands ready • screen sharing" : "Try “Open Notes” or “Scroll down”");
+  }
+
+  void status(String title, String body) {
+    if (done) return;
+    lastStatus = body;
+    getSystemService(NotificationManager.class)
+        .notify(17, notice(title + (live ? " · Sharing" : ""), body));
+  }
+
+  void tell(String message) {
+    status("Listening", message);
+    Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
   }
 
   void fail(String detail) {
     if (done) return;
-    error = true;
     end();
-    android.widget.Toast.makeText(this, detail, 1).show();
+    Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
     getSharedPreferences("s", 0).edit().putString("error", detail).apply();
   }
 
-  void partial(String s) {
-    if (!muted && pending == null && !live) island.show("Listening", s);
+  void offline(String reason) {
+    if (done || !live) return;
+    live = false;
+    disarm();
+    if (cloud != null) cloud.close();
+    cloud = null;
+    tell(reason + " • local commands still available");
   }
 
   void toggle() {
-    if (pending != null) answer(false);
     muted = !muted;
     epoch++;
-    island.mic.setText(muted ? "Unmute" : "Mute");
-    island.wave.level = 0;
-    if (cloud != null) cloud.mute(muted);
-    island.show(
-        muted ? "Muted" : live ? "Live" : "Listening",
-        muted
-            ? "Microphone muted." + (live ? " Screen sharing continues." : "")
-            : "Ready for your next command");
+    cancel();
+    if (muted) status("Paused", live ? "Mic off • screen sharing continues" : "Mic off");
+    else ready();
   }
 
-  void status(String t, String b) {
-    if (pending != null || done || muted) return;
-    island.show(t, b);
-    long tag = ++reset;
-    handler.postDelayed(
-        () -> {
-          if (!done && !muted && pending == null && tag == reset)
-            island.state.setText(live ? "Live" : "Listening");
-        },
-        2200);
+  void disarm() {
+    remaining = 0;
+    until = 0;
+    answer(false);
+  }
+
+  void cancel() {
+    task++;
+    disarm();
+    if (cloud != null) cloud.quiet();
   }
 
   void command(String text) {
-    String x = Control.clean(text);
-    if (x.equals("stop")
-        || x.equals("stop surfer")
-        || x.equals("end session")
-        || x.equals("cancel")) {
+    if (done || muted) return;
+    String x = Commands.clean(Commands.prefix(text));
+    if (x.matches("stop|stop surfer|end session|stop listening")) {
       end();
       return;
     }
-    if (x.equals("mute") || x.equals("mute microphone")) {
+    if (x.matches("mute|mute microphone|pause")) {
       toggle();
       return;
     }
-    if (live || muted || pending != null) return;
-    String op = "", arg = "";
-    if (x.startsWith("open ") || x.startsWith("launch ")) {
-      op = "open";
-      arg = x.substring(x.indexOf(' ') + 1);
-    } else if (x.equals("go home") || x.equals("home")) op = "home";
-    else if (x.equals("go back") || x.equals("back")) op = "back";
-    else if (x.contains("recent apps")) op = "recents";
-    else if (x.equals("scroll up") || x.equals("scroll down"))
-      op = x.endsWith("up") ? "up" : "down";
-    else {
-      status("Heard you", text + "\nTry “Open Maps” or “Scroll down”.");
-      island.expand(true);
+    if (x.matches("cancel|never mind|cancel task|no")) {
+      cancel();
+      tell("Canceled");
       return;
     }
-    act(
-        op,
-        arg,
+    if (pending != null && x.matches("yes|confirm|do it")) {
+      answer(true);
+      return;
+    }
+    cancel();
+    if (Control.current == null) {
+      tell("Reconnect Surfer in Accessibility");
+      return;
+    }
+    List<Commands> steps = Commands.parse(text);
+    if (!steps.isEmpty()) {
+      run(steps, 0, task);
+      return;
+    }
+    if (live && cloud != null && cloud.ready) {
+      remaining = 10;
+      until = SystemClock.elapsedRealtime() + 60000;
+      status("Thinking", "Checking the shared screen");
+      if (!cloud.ask(text)) offline("Gemini unavailable");
+    } else tell(live ? "Gemini is connecting • try again" : "Try “Tap Search” or “Type buy milk”");
+  }
+
+  boolean valid(int id) {
+    return !done && !muted && id == task;
+  }
+
+  void run(List<Commands> steps, int index, int id) {
+    if (!valid(id)) return;
+    Control c = Control.current;
+    if (c == null) {
+      tell("Accessibility disconnected");
+      return;
+    }
+    Commands step = steps.get(index);
+    status("Listening", "Running " + step.op + " · " + (index + 1) + "/" + steps.size());
+    c.act(
+        step,
+        () -> valid(id),
         result -> {
-          status(result.startsWith("Requested") ? "Requested" : "Check", result);
-          if (!result.startsWith("Requested")) island.expand(true);
+          if (!valid(id)) return;
+          if (!result.startsWith("OK")) {
+            tell(result);
+            return;
+          }
+          if (index + 1 < steps.size()) handler.postDelayed(() -> run(steps, index + 1, id), 550);
+          else status("Listening", result);
         });
   }
 
-  String open(String arg) {
-    String name = Control.clean(arg);
-    if (name.isEmpty()) return "Missing app name";
-    Intent launch = null;
-    if (name.equals("settings")) launch = new Intent(android.provider.Settings.ACTION_SETTINGS);
-    else {
-      PackageManager pm = getPackageManager();
-      Intent all = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-      for (ResolveInfo item : pm.queryIntentActivities(all, 0)) {
-        String label = Control.clean(item.loadLabel(pm).toString());
-        if (label.replace(" ", "").equals(name.replace(" ", ""))) {
-          if (launch != null) return "Multiple matches for " + arg;
-          launch =
-              new Intent(Intent.ACTION_MAIN)
-                  .addCategory(Intent.CATEGORY_LAUNCHER)
-                  .setClassName(item.activityInfo.packageName, item.activityInfo.name);
-        }
-      }
-    }
-    if (launch == null) return "App not found • " + arg;
-    startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-    return "Requested opening " + arg;
+  boolean remoteAllowed() {
+    return live && !muted && !done && SystemClock.elapsedRealtime() < until;
   }
 
   void act(String op, String arg, Consumer<String> reply) {
-    if (done
-        || muted
-        || pending != null
-        || getSystemService(KeyguardManager.class).isDeviceLocked()) {
-      reply.accept("Unavailable or busy");
+    Control c = Control.current;
+    if (!remoteAllowed() || remaining <= 0 || remoteBusy || c == null || !c.unlocked()) {
+      reply.accept("Unavailable or busy. Wait for a new user request.");
       return;
     }
-    try {
-      if (op.equals("open")) {
-        reply.accept(open(arg));
-        return;
-      }
-      Control c = Control.current;
-      if (c == null) {
-        reply.accept("Enable Surfer controls in Accessibility");
-        return;
-      }
-      boolean ok;
-      switch (op) {
-        case "back":
-          ok = c.performGlobalAction(GLOBAL_ACTION_BACK);
-          break;
-        case "home":
-          ok = c.performGlobalAction(GLOBAL_ACTION_HOME);
-          break;
-        case "recents":
-          ok = c.performGlobalAction(GLOBAL_ACTION_RECENTS);
-          break;
-        case "up":
-        case "down":
-          ok = c.scroll(op.equals("down"));
-          break;
-        case "tap":
-        case "draft":
-          boolean edit = op.equals("draft");
-          String l = edit ? "" : Control.clean(arg);
-          if (arg.isEmpty()
-              || arg.length() > 160
-              || (!edit
-                  && l.matches(
-                      ".*(send|post|pay|buy|purchase|confirm|delete|remove|allow|install|transfer|approve|submit|order|share|call).*"))) {
-            reply.accept("Complete manually");
-            return;
-          }
-          AccessibilityNodeInfo n = c.find(l, edit, false);
-          if (n == null) {
-            reply.accept("No unique available target");
-            return;
-          }
-          Target target = new Target(n, l, edit ? arg : null);
-          if (edit && n.getText() != null && n.getText().length() > 0 && !n.isShowingHintText()) {
-            reply.accept("Field contains text");
-            return;
-          }
-          pending =
-              yes -> {
-                boolean applied = false;
-                try {
-                  if (yes
-                      && !done
-                      && Control.current == c
-                      && !getSystemService(KeyguardManager.class).isDeviceLocked())
-                    applied = c.apply(target, n);
-                } catch (Exception ignored) {
-                }
-                reply.accept(
-                    applied
-                        ? "Requested " + op
-                        : yes ? "Screen changed or unavailable" : "Declined");
-              };
-          Consumer<Boolean> token = pending;
-          handler.postDelayed(
-              () -> {
-                if (token == pending) answer(false);
-              },
-              15000);
-          island.show("Review", (edit ? "Draft in " : "Tap in ") + target.pkg + "\n" + arg);
-          island.confirm.setVisibility(View.VISIBLE);
-          island.expand(true);
-          return;
-        default:
-          reply.accept("Unknown command");
-          return;
-      }
-      reply.accept(ok ? "Requested " + op : "Action unavailable");
-    } catch (Exception e) {
-      reply.accept("Android blocked this action");
+    remaining--;
+    if (op.equals("inspect")) {
+      reply.accept(c.inspect());
+      return;
     }
+    int id = task;
+    String pkg = c.foreground();
+    remoteBusy = true;
+    Consumer<String> finish =
+        result -> {
+          remoteBusy = false;
+          if (valid(id) && remoteAllowed()) status("Live", result);
+          reply.accept(result);
+        };
+    Consumer<Boolean> perform =
+        yes -> {
+          if (!yes || !valid(id) || !remoteAllowed() || !pkg.equals(c.foreground())) {
+            finish.accept("Declined or screen changed");
+            return;
+          }
+          c.act(
+              new Commands(op, arg),
+              () -> valid(id) && remoteAllowed(),
+              result -> {
+                handler.postDelayed(
+                    () ->
+                        finish.accept(
+                            valid(id) && remoteAllowed() && c.unlocked()
+                                ? result + " • screen: " + c.inspect()
+                                : "Canceled"),
+                    580);
+              });
+        };
+    if (op.matches("tap|draft")) {
+      pending = perform;
+      tell(
+          "Say confirm to "
+              + op
+              + " “"
+              + arg.substring(0, Math.min(arg.length(), 90))
+              + "” or cancel");
+      handler.postDelayed(
+          () -> {
+            if (pending == perform) answer(false);
+          },
+          15000);
+    } else perform.accept(true);
   }
 
   void answer(boolean yes) {
-    if (pending == null) return;
-    Consumer<Boolean> fn = pending;
+    Consumer<Boolean> p = pending;
     pending = null;
-    island.confirm.setVisibility(View.GONE);
-    island.show("Live", yes ? "Checking target…" : "Skipped");
-    fn.accept(yes);
+    if (p != null) p.accept(yes);
   }
 
   void end() {
     if (done) return;
     done = true;
     epoch++;
+    task++;
     pending = null;
     if (active == this) active = null;
     handler.removeCallbacksAndMessages(null);
     if (cloud != null) cloud.close();
-    if (island != null) island.close();
     stopForeground(true);
     stopSelf();
   }

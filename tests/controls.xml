@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.surfer.probe">
+<uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
+<application android:label="Surfer Notes" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+<activity android:name="org.surfer.island.Notes" android:exported="true">
+<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+</activity>
+</application>
+<instrumentation android:name="org.surfer.island.ControlTest" android:targetPackage="org.surfer.island"/>
+</manifest>

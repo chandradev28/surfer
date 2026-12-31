@@ -31,3 +31,6 @@ apksigner sign --ks build/ci.p12 --ks-pass env:SURFER_PASS --out build/Surfer.ap
 apksigner verify --verbose --print-certs build/Surfer.apk
 cd build
 sha256sum Surfer.apk | tee SHA256SUMS
+
+cd ..
+if [[ "${RUN_CONTROL_TESTS:-}" == 1 ]]; then bash tests/controls.sh; fi

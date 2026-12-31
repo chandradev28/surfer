@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/35.0.0:$PATH"
+jarfile="$ANDROID_HOME/platforms/android-35/android.jar"
+mkdir -p build/probe/{classes,dex}
+javac -encoding UTF-8 -source 17 -target 17 -cp "$jarfile:build/app.jar:build/deps/*" -d build/probe/classes tests/{ControlTest,Notes}.java
+jar cf build/probe/tests.jar -C build/probe/classes .
+d8 --min-api 29 --lib "$jarfile" --classpath build/app.jar --output build/probe/dex build/probe/tests.jar
+cp tests/controls.xml build/probe/AndroidManifest.xml
+aapt2 link -o build/probe/tests.apk -I "$jarfile" --manifest build/probe/AndroidManifest.xml
+jar uf build/probe/tests.apk -C build/probe/dex .
+apksigner sign --ks build/ci.p12 --ks-pass env:SURFER_PASS build/probe/tests.apk
+sudo chmod 666 /dev/kvm
+system="system-images;android-34;default;x86_64"
+sdkmanager "$system" emulator >/dev/null
+echo no | avdmanager create avd -n surfer -k "$system" --force
+emulator -avd surfer -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect -accel on >build/emu.log 2>&1 &
+trap 'tail -20 build/emu.log; adb emu kill || true' EXIT
+timeout 180 bash -c 'until [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r")" = 1 ]]; do sleep 2; done'
+adb shell input keyevent 82
+adb install -g build/Surfer.apk
+adb install -g build/probe/tests.apk
+adb shell am instrument -w org.surfer.probe/org.surfer.island.ControlTest | tee build/probe/results.txt
+adb logcat -d -s SurferTest AndroidRuntime
+grep -q 'controls=PASS' build/probe/results.txt

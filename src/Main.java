@@ -61,10 +61,42 @@ public class Main extends Activity {
         .show();
   }
 
-  void overlay() {
-    startActivity(
-        new Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+  boolean notifications() {
+    return Build.VERSION.SDK_INT < 33
+        || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == 0;
+  }
+
+  void notifyAccess() {
+    if (!notifications() && !prefs.getBoolean("asked", false)) {
+      prefs.edit().putBoolean("asked", true).apply();
+      requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 3);
+    } else
+      startActivity(
+          new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+              .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+  }
+
+  void picker(java.util.Map<ComponentName, String> apps, boolean notes) {
+    java.util.ArrayList<ComponentName> keys = new java.util.ArrayList<>(apps.keySet());
+    keys.sort((a, b) -> apps.get(a).compareToIgnoreCase(apps.get(b)));
+    java.util.ArrayList<String> names = new java.util.ArrayList<>();
+    if (notes) names.add("Automatic");
+    for (ComponentName k : keys) names.add(apps.get(k) + "\n" + k.getPackageName());
+    new AlertDialog.Builder(this)
+        .setTitle(notes ? "Use for “Open Notes”" : "Say “Open” and the app name")
+        .setItems(
+            names.toArray(new String[0]),
+            (dialog, index) -> {
+              if (notes) {
+                prefs
+                    .edit()
+                    .putString("notes", index == 0 ? "" : keys.get(index - 1).flattenToString())
+                    .apply();
+                render();
+              } else toast("Say “Open " + apps.get(keys.get(index)) + "”");
+            })
+        .setNegativeButton("Close", null)
+        .show();
   }
 
   void row(String name, String action, boolean enabled, Runnable r) {
@@ -122,15 +154,15 @@ public class Main extends Activity {
     add(top, 48, 0);
     add(new Art(this, false), 135, 6);
     boolean active = Session.active != null;
-    TextView title = txt(active ? "Island active" : "Your phone, by voice", 26, white, true);
+    TextView title = txt(active ? "Voice control active" : "Your phone, by voice", 26, white, true);
     title.setGravity(17);
     add(title, -2, 2);
     TextView desc =
         txt(
             active
-                ? "Tap the island to expand it or move it by dragging."
+                ? "Say “Stop” or use the notification to end."
                 : live
-                    ? "Talk to Gemini while sharing your screen."
+                    ? "Direct commands plus Gemini screen help."
                     : "English commands run offline with TinyASR.",
             14,
             dim,
@@ -165,11 +197,11 @@ public class Main extends Activity {
                 ? "■    End session"
                 : !mic()
                     ? "Allow microphone"
-                    : !Settings.canDrawOverlays(this)
-                        ? "Allow floating island"
+                    : Control.current == null
+                        ? "Connect phone controls"
                         : live && !key
                             ? "Add Gemini key"
-                            : "Start " + (live ? "live session" : "island") + "     →",
+                            : "Start " + (live ? "live session" : "voice control") + "     →",
             17,
             bg,
             true);
@@ -192,8 +224,12 @@ public class Main extends Activity {
             requestPermissions(new String[] {"android.permission.RECORD_AUDIO"}, 2);
             return;
           }
-          if (!Settings.canDrawOverlays(this)) {
-            overlay();
+          if (Control.current == null) {
+            access();
+            return;
+          }
+          if (!notifications() && !prefs.getBoolean("asked", false)) {
+            notifyAccess();
             return;
           }
           if (live && !key) {
@@ -204,9 +240,11 @@ public class Main extends Activity {
             new AlertDialog.Builder(this)
                 .setTitle("Share with Gemini Live?")
                 .setMessage(
-                    "Your microphone and roughly one screen frame per second go directly to Google."
-                        + " API usage may cost money. Avoid sensitive content. Android will ask"
-                        + " what to share. End the session from the island at any time.")
+                    "Google receives about one screen frame per second, spoken requests that need"
+                        + " Gemini as text, and visible control labels across apps during tasks."
+                        + " Your mic audio stays on this device. API usage may cost money. Avoid"
+                        + " sensitive content. Android will ask what to share. Choose the entire"
+                        + " screen for cross-app tasks. End from the notification or say Stop.")
                 .setPositiveButton(
                     "Continue",
                     (x, y) ->
@@ -227,11 +265,15 @@ public class Main extends Activity {
         Control.current != null,
         this::access);
     if (live) row("Gemini API key", key ? "Manage" : "Set up", key, this::keys);
+    java.util.Map<ComponentName, String> apps = Apps.list(this);
+    String choice = apps.get(ComponentName.unflattenFromString(prefs.getString("notes", "")));
+    row("Notes app", choice == null ? "Automatic" : choice, false, () -> picker(apps, true));
+    row("Detected apps", String.valueOf(apps.size()), false, () -> picker(apps, false));
     row(
-        "Floating island",
-        Settings.canDrawOverlays(this) ? "Allowed" : "Allow",
-        Settings.canDrawOverlays(this),
-        this::overlay);
+        "Notifications",
+        notifications() ? "Allowed" : "Allow",
+        notifications(),
+        this::notifyAccess);
     row(
         "Microphone",
         mic() ? "Allowed" : "Allow",
@@ -245,7 +287,7 @@ public class Main extends Activity {
         txt(
             live
                 ? "Try “Explain this screen” or “Scroll down.”"
-                : "Try “Open Settings”, “Go home” or “Scroll down.”",
+                : "Try “Open Notes”, “Tap New note” or “Type buy milk”.",
             14,
             dim,
             false);
@@ -283,17 +325,16 @@ public class Main extends Activity {
     new AlertDialog.Builder(this)
         .setTitle("Using Surfer")
         .setMessage(
-            "Start a session, then drag the island anywhere. Tap to expand, mute or end. Say “Stop”"
-                + " to end and discard pending actions.\n\n"
-                + "On device • English\n"
-                + "Open Settings, Open Maps, Open [app], Go back, Go home, Recent apps, Scroll up,"
-                + " Scroll down. Phone controls require Accessibility.\n\n"
-                + "Gemini Live\n"
-                + "Use your own Google AI Studio key. Ask about the shared screen, open apps or"
-                + " request labeled taps and drafts. Review taps and drafts on the island. Finish"
-                + " sends and purchases yourself.\n\n"
-                + "Surfer 0.1  •  TinyASR Apache 2.0\n"
-                + "Inspired by BUADive by Ali Sharjeel.")
+            "Say “Open Notes”, “Tap new note”, then “Type buy milk”. Or try “Take a note buy milk”."
+                + " Pick your Notes app in Settings here first. Check the result before leaving the"
+                + " editor.\n\n"
+                + "In either mode say “Tap Search”, “Scroll down”, “Swipe left”, “Go back”, “Go"
+                + " home”, “Recent apps” or chain steps with “and then”. Type appends to a focused"
+                + " field. Direct commands act immediately.\n\n"
+                + "Gemini can use your screen for other requests. Check the notification and say"
+                + " “Confirm” or “Cancel” for suggested taps and drafts. Do sensitive actions"
+                + " manually. Pause stops the mic only. Say “Stop” to end everything.\n\n"
+                + "Surfer 0.2  •  TinyASR  •  Inspired by BUADive")
         .setPositiveButton("Done", null)
         .show();
   }

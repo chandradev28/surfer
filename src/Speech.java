@@ -87,11 +87,13 @@ class Speech {
         int n = r.read(buf, 0, buf.length);
         if (n <= 0) throw new IOException("Microphone interrupted");
         if (s.muted || s.done) continue;
-        if (s.live && s.cloud != null) s.cloud.audio(buf, n);
+        Cloud cloud = s.cloud;
+        if (cloud != null && cloud.speakingUntil > SystemClock.elapsedRealtime())
+          java.util.Arrays.fill(buf, (short) 0);
         double energy = 0;
         for (int j = 0; j < n; j++) energy += buf[j] * buf[j];
         float level = (float) Math.sqrt(energy / n);
-        s.post(() -> s.island.wave.level = Math.min(1f, level / 2300));
+
         silence = level < 260 ? silence + n : 0;
         count += n;
         boolean finish =
@@ -111,13 +113,12 @@ class Speech {
                 if (silence > 5500) finish = true;
                 break;
               case "eou":
-                if (o.optDouble("p") > .5) finish = true;
+                if (o.optDouble("p") > .5 && silence > 5500) finish = true;
                 break;
             }
           }
           if (events.length() > 0 && pass == 0) {
             String show = (finalText + draft).trim();
-            if (!show.isEmpty()) s.post(() -> s.partial(show));
           }
         }
         if (finish) {

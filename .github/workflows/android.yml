@@ -23,7 +23,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "ndk;28.2.13676358"
           rustup target add aarch64-linux-android x86_64-linux-android
       - name: Compile, sign and verify
-        run: bash build.sh
+        run: RUN_CONTROL_TESTS=1 bash build.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Surfer-Android
@@ -31,3 +31,4 @@ jobs:
             build/Surfer.apk
             build/SHA256SUMS
           if-no-files-found: error
+
