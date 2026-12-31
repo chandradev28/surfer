@@ -14,7 +14,14 @@ apksigner sign --ks build/ci.p12 --ks-pass env:SURFER_PASS build/probe/tests.apk
 sudo setfacl -m "u:$(id -un):rw" /dev/kvm || sudo chmod 666 /dev/kvm
 system="system-images;android-34;default;x86_64"
 sdkmanager "$system" emulator >/dev/null
-echo no | avdmanager create avd -n surfer -k "$system" --force
+export ANDROID_USER_HOME="$RUNNER_TEMP/surfer-android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd -n surfer -k "$system" -p "$ANDROID_AVD_HOME/surfer.avd" --force
+test -f "$ANDROID_AVD_HOME/surfer.avd/config.ini"
+printf 'avd.ini.encoding=UTF-8\npath=%s/surfer.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/surfer.ini"
+emulator -list-avds | grep -x surfer
+adb start-server
 emulator -avd surfer -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader -accel on >build/emu.log 2>&1 &
 pid=$!
 trap 'tail -35 build/emu.log; timeout 10 adb emu kill || true' EXIT
